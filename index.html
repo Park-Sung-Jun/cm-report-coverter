@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CM 리포트 엑셀 변환기 v2</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.2.0/crypto-js.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <div class="container mx-auto px-4 py-8 max-w-6xl">
+        <header class="text-center mb-8">
+            <h1 class="text-4xl font-bold text-gray-800 mb-2">
+                <i class="fas fa-file-excel text-green-600 mr-3"></i>
+                CM 리포트 엑셀 변환기
+            </h1>
+            <p class="text-gray-600">암호화된 CM 리포트 HTML 파일을 엑셀로 변환합니다</p>
+        </header>
+
+        <div class="bg-white rounded-lg shadow-lg p-8">
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">
+                    <i class="fas fa-upload mr-2"></i>CM 리포트 HTML 파일 (다중 선택 가능)
+                </label>
+                <div id="uploadArea" class="border-2 border-dashed border-gray-300 rounded-lg p-8 text-center cursor-pointer hover:bg-gray-50 transition">
+                    <input type="file" id="fileInput" accept=".html" multiple class="hidden">
+                    <i class="fas fa-cloud-upload-alt text-5xl text-gray-400 mb-3"></i>
+                    <p class="text-gray-600 mb-2">파일을 클릭하여 선택하세요 (여러 파일 선택 가능)</p>
+                    <p class="text-sm text-gray-400">지원 형식: HTML</p>
+                </div>
+                
+                <div id="fileList" class="hidden mt-4 space-y-2"></div>
+            </div>
+
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700 mb-2">
+                    <i class="fas fa-lock mr-2"></i>비밀번호
+                </label>
+                <input type="text" id="password" value="0000" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500">
+            </div>
+
+            <button id="convertBtn" disabled class="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 disabled:bg-gray-400 transition font-medium">
+                <i class="fas fa-sync-alt mr-2"></i>엑셀로 변환
+            </button>
+
+            <div id="status" class="mt-6"></div>
+            
+            <div id="buttons" class="hidden mt-4 flex gap-3">
+                <button id="previewBtn" class="flex-1 bg-blue-600 text-white py-2 px-4 rounded-lg hover:bg-blue-700">
+                    <i class="fas fa-eye mr-2"></i>미리보기
+                </button>
+                <button id="downloadBtn" class="flex-1 bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700">
+                    <i class="fas fa-download mr-2"></i>엑셀 다운로드
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Preview Modal -->
+    <div id="previewModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
+        <div class="bg-white rounded-lg shadow-2xl max-w-6xl w-full max-h-[90vh] flex flex-col">
+            <div class="flex items-center justify-between p-6 border-b">
+                <h2 class="text-2xl font-bold text-gray-800">
+                    <i class="fas fa-table text-blue-600 mr-2"></i>엑셀 미리보기
+                </h2>
+                <button id="closeModal" class="text-gray-500 hover:text-gray-700 text-2xl">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            
+            <div id="sheetTabs" class="flex overflow-x-auto border-b bg-gray-50 px-6"></div>
+            <div id="sheetContent" class="flex-1 overflow-auto p-6"></div>
+            
+            <div class="flex justify-end gap-3 p-6 border-t bg-gray-50">
+                <button id="closeModalBtn" class="px-4 py-2 text-gray-700 bg-white border rounded-lg hover:bg-gray-50">닫기</button>
+                <button id="downloadFromPreview" class="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700">
+                    <i class="fas fa-download mr-2"></i>다운로드
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        console.log('✅ Script loaded');
+        
+        let uploadedFiles = [];
+        let currentWorkbook = null;
+        let currentFileName = '';
+
+        const elements = {
+            fileInput: document.getElementById('fileInput'),
+            uploadArea: document.getElementById('uploadArea'),
+            fileList: document.getElementById('fileList'),
+            password: document.getElementById('password'),
+            convertBtn: document.getElementById('convertBtn'),
+            status: document.getElementById('status'),
+            buttons: document.getElementById('buttons'),
+            previewBtn: document.getElementById('previewBtn'),
+            downloadBtn: document.getElementById('downloadBtn'),
+            previewModal: document.getElementById('previewModal'),
+            closeModal: document.getElementById('closeModal'),
+            closeModalBtn: document.getElementById('closeModalBtn'),
+            downloadFromPreview: document.getElementById('downloadFromPreview'),
+            sheetTabs: document.getElementById('sheetTabs'),
+            sheetContent: document.getElementById('sheetContent')
+        };
+
+        elements.uploadArea.onclick = () => elements.fileInput.click();
+
+        elements.fileInput.onchange = (e) => {
+            const files = Array.from(e.target.files);
+            if (files.length > 0) {
+                uploadedFiles = files;
+                displayFileList(files);
+                elements.convertBtn.disabled = false;
+            }
+        };
+
+        function displayFileList(files) {
+            elements.fileList.innerHTML = '';
+            elements.fileList.classList.remove('hidden');
+            
+            files.forEach((file, index) => {
+                const div = document.createElement('div');
+                div.className = 'flex items-center justify-between p-3 bg-blue-50 rounded-lg border';
+                div.innerHTML = `
+                    <div class="flex items-center flex-1">
+                        <i class="fas fa-file-code text-blue-600 text-xl mr-3"></i>
+                        <div>
+                            <p class="font-medium text-gray-800">${file.name}</p>
+                            <p class="text-sm text-gray-600">${(file.size / 1024).toFixed(2)} KB</p>
+                        </div>
+                    </div>
+                    <button class="text-red-600 hover:text-red-700" onclick="removeFile(${index})">
+                        <i class="fas fa-times-circle text-xl"></i>
+                    </button>
+                `;
+                elements.fileList.appendChild(div);
+            });
+        }
+
+        window.removeFile = (index) => {
+            uploadedFiles.splice(index, 1);
+            if (uploadedFiles.length === 0) {
+                elements.fileList.classList.add('hidden');
+                elements.convertBtn.disabled = true;
+            } else {
+                displayFileList(uploadedFiles);
+            }
+        };
+
+        elements.convertBtn.onclick = async () => {
+            if (uploadedFiles.length === 0) return;
+
+            try {
+                elements.status.innerHTML = '<div class="p-4 bg-blue-50 rounded-lg"><i class="fas fa-spinner fa-spin mr-2"></i>변환 중...</div>';
+                elements.buttons.classList.add('hidden');
+
+                const file = uploadedFiles[0];
+                currentFileName = file.name.replace('.html', '');
+                
+                const html = await readFile(file);
+                const decrypted = decrypt(html, elements.password.value);
+                if (!decrypted) throw new Error('복호화 실패');
+
+                const data = extractData(decrypted);
+                console.log('📊 Extracted:', Object.keys(data));
+
+                currentWorkbook = generateExcel(data);
+                console.log('📗 Excel created:', currentWorkbook.SheetNames);
+
+                elements.status.innerHTML = '<div class="p-4 bg-green-50 rounded-lg text-green-800"><i class="fas fa-check-circle mr-2"></i>변환 완료!</div>';
+                elements.buttons.classList.remove('hidden');
+
+            } catch (error) {
+                console.error('❌ Error:', error);
+                elements.status.innerHTML = `<div class="p-4 bg-red-50 rounded-lg text-red-800">${error.message}</div>`;
+            }
+        };
+
+        elements.previewBtn.onclick = () => showPreview();
+        elements.closeModal.onclick = () => elements.previewModal.classList.add('hidden');
+        elements.closeModalBtn.onclick = () => elements.previewModal.classList.add('hidden');
+        elements.downloadBtn.onclick = () => downloadExcel(currentWorkbook, currentFileName);
+        elements.downloadFromPreview.onclick = () => downloadExcel(currentWorkbook, currentFileName);
+
+        function readFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => resolve(e.target.result);
+                reader.onerror = () => reject(new Error('파일 읽기 실패'));
+                reader.readAsText(file);
+            });
+        }
+
+        function decrypt(html, pwd) {
+            const match = html.match(/(?:var|const|let)\s+encryptedData\s*=\s*['"]([^'"]+)['"]/);
+            if (!match) throw new Error('암호화 데이터 없음');
+            return CryptoJS.AES.decrypt(match[1], pwd).toString(CryptoJS.enc.Utf8);
+        }
+
+        function extractData(html) {
+            const data = {};
+
+            // value_xxx
+            const valuePattern = /value_(\d{3})\s*=\s*['"]([^'"]*?)['"];?/gs;
+            for (const match of html.matchAll(valuePattern)) {
+                if (!data.campaignValues) data.campaignValues = {};
+                let val = match[2].replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '');
+                data.campaignValues[`value_${match[1]}`] = val;
+            }
+
+            // Data patterns - 순서대로 찾기
+            const patterns = [
+                'summaryDataBizCm', 'demoDataBizCm10', 'demoDataBizCm5', 'daySeriesDataBizCm',
+                'areaDataBizCmDesc', 'areaDataBizCmAsc', 'areaDataBizCm',
+                'intrAppDataBizCm', 'intrAppcatDataBizCm', 'intrCallDataBizCm', 'intr11stDataBizCm',
+                'experienceDataBizCm'
+            ];
+
+            patterns.forEach(pattern => {
+                let regex = new RegExp(`${pattern}\\s*=\\s*(\\[[\\s\\S]*?\\]);`, 'm');
+                let match = html.match(regex);
+                
+                if (!match) {
+                    regex = new RegExp(`${pattern}\\s*=\\s*({[\\s\\S]*?});`, 'm');
+                    match = html.match(regex);
+                }
+
+                if (match) {
+                    try {
+                        data[pattern] = new Function('return ' + match[1])();
+                        console.log(`✓ ${pattern}`);
+                    } catch (e) {
+                        console.warn(`✗ ${pattern}:`, e.message);
+                    }
+                }
+            });
+
+            return data;
+        }
+
+        function generateExcel(data) {
+            const wb = XLSX.utils.book_new();
+
+            // 1. 캠페인통계 (summaryDataBizCm 기반)
+            if (data.summaryDataBizCm) {
+                const summary = data.summaryDataBizCm;
+                const rows = [];
+                
+                // Overview 섹션
+                rows.push(['=== 전체 현황 ===', '']);
+                rows.push(['전체 발송건수', summary.overview?.sent_cnt || 0]);
+                rows.push(['전체 응답건수', summary.overview?.react_cnt || 0]);
+                rows.push(['전체 응답율(%)', (summary.overview?.react_rate || 0) * 100]);
+                rows.push(['']);
+                
+                // 최대 응답수 섹션
+                rows.push(['=== 최대 응답수 ===', '']);
+                if (summary.max_react_cnt) {
+                    rows.push(['성별', summary.max_react_cnt.sex || '']);
+                    rows.push(['연령대', summary.max_react_cnt.age_group || '']);
+                    rows.push(['발송건수', summary.max_react_cnt.sent_cnt || 0]);
+                    rows.push(['응답건수', summary.max_react_cnt.react_cnt || 0]);
+                    rows.push(['시도', summary.max_react_cnt.sido || '']);
+                    rows.push(['시군구', summary.max_react_cnt.sigungu || '']);
+                    rows.push(['횟수', summary.max_react_cnt.howmany || 0]);
+                    rows.push(['관심사', summary.max_react_cnt.interest || '']);
+                }
+                rows.push(['']);
+                
+                // 최대 응답율 섹션
+                rows.push(['=== 최대 응답율 ===', '']);
+                if (summary.max_react_ratio) {
+                    rows.push(['성별', summary.max_react_ratio.sex || '']);
+                    rows.push(['연령대', summary.max_react_ratio.age_group || '']);
+                    rows.push(['발송건수', summary.max_react_ratio.sent_cnt || 0]);
+                    rows.push(['응답건수', summary.max_react_ratio.react_cnt || 0]);
+                    rows.push(['응답율(%)', (summary.max_react_ratio.react_ratio || 0) * 100]);
+                    rows.push(['시도', summary.max_react_ratio.sido || '']);
+                    rows.push(['시군구', summary.max_react_ratio.sigungu || '']);
+                    rows.push(['횟수', summary.max_react_ratio.howmany || 0]);
+                    rows.push(['관심사', summary.max_react_ratio.interest || '']);
+                }
+                rows.push(['']);
+                
+                // Top 3 앱
+                rows.push(['=== Top 3 앱 ===', '']);
+                if (summary.max_app && Array.isArray(summary.max_app)) {
+                    summary.max_app.forEach((app, i) => {
+                        rows.push([`${i + 1}위`, app]);
+                    });
+                }
+                rows.push(['']);
+                
+                // Top 3 통화업종
+                rows.push(['=== Top 3 통화업종 ===', '']);
+                if (summary.max_call && Array.isArray(summary.max_call)) {
+                    summary.max_call.forEach((call, i) => {
+                        rows.push([`${i + 1}위`, call]);
+                    });
+                }
+                
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '캠페인통계');
+            }
+
+            // 2. 일자별
+            if (data.daySeriesDataBizCm) {
+                const rows = [['일자', '응답건수', '응답율(%)', '응답가중치', '누적응답율(%)']];
+                data.daySeriesDataBizCm.forEach(item => {
+                    rows.push([
+                        item.day || '',
+                        item.react_cnt || 0,
+                        (item.react_rate || 0) * 100,
+                        item.react_weight || 0,
+                        (item.cumu_react_ratio || 0) * 100
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '일자별');
+            }
+
+            // 3. 성연별_10세단위
+            if (data.demoDataBizCm10) {
+                const rows = [['성별', '연령', '전체발송건수', '전체응답건수', '전체응답율(%)', 'RCS발송건수', 'RCS응답건수', 'RCS응답율(%)', 'MMS발송건수', 'MMS응답건수', 'MMS응답율(%)']];
+                data.demoDataBizCm10.forEach(item => {
+                    rows.push([
+                        item.sex || '', item.age_group || '',
+                        item.tot_success_cnt || 0, item.tot_react_cnt || 0, (item.tot_react_ratio || 0),
+                        item.rcs_success_cnt || 0, item.rcs_react_cnt || 0, (item.rcs_react_ratio || 0),
+                        item.common_success_cnt || 0, item.common_react_cnt || 0, (item.common_react_ratio || 0)
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '성연별_10세단위');
+            }
+
+            // 4. 성연별_05세단위
+            if (data.demoDataBizCm5) {
+                const rows = [['성별', '연령', '전체발송건수', '전체응답건수', '전체응답율(%)', 'RCS발송건수', 'RCS응답건수', 'RCS응답율(%)', 'MMS발송건수', 'MMS응답건수', 'MMS응답율(%)']];
+                data.demoDataBizCm5.forEach(item => {
+                    rows.push([
+                        item.sex || '', item.age_group || '',
+                        item.tot_success_cnt || 0, item.tot_react_cnt || 0, (item.tot_react_ratio || 0),
+                        item.rcs_success_cnt || 0, item.rcs_react_cnt || 0, (item.rcs_react_ratio || 0),
+                        item.common_success_cnt || 0, item.common_react_cnt || 0, (item.common_react_ratio || 0)
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '성연별_05세단위');
+            }
+
+            // 5. 거주시도
+            const areaData = data.areaDataBizCmDesc || data.areaDataBizCmAsc || data.areaDataBizCm;
+            if (areaData && areaData.sido) {
+                const rows = [['시도', '발송건수', '응답건수', '응답율(%)', 'LIFT']];
+                areaData.sido.forEach(item => {
+                    rows.push([
+                        item.sido || '',
+                        item.sent_cnt || 0,
+                        item.react_cnt || 0,
+                        (item.react_rate || 0) * 100,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '거주시도');
+            }
+
+            // 6. 거주 시군구 Top10
+            if (areaData && areaData.sigungu) {
+                const rows = [['시군구', '발송건수', '응답건수', '응답율(%)', 'LIFT']];
+                areaData.sigungu.slice(0, 10).forEach(item => {
+                    rows.push([
+                        item.sigungu || '',
+                        item.sent_cnt || 0,
+                        item.react_cnt || 0,
+                        (item.react_rate || 0) * 100,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '거주 시군구 상위');
+            }
+
+            // 7. 거주 읍면동 Top10
+            if (areaData && areaData.eupmyundong) {
+                const rows = [['읍면동', '발송건수', '응답건수', '응답율(%)', 'LIFT']];
+                areaData.eupmyundong.slice(0, 10).forEach(item => {
+                    rows.push([
+                        item.eupmyundong || '',
+                        item.sent_cnt || 0,
+                        item.react_cnt || 0,
+                        (item.react_rate || 0) * 100,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '거주 읍면동 상위');
+            }
+
+            // 8. 거주 지역구분
+            if (areaData && areaData.area) {
+                const rows = [['지역구분', '발송건수', '응답건수', '응답율(%)', 'LIFT']];
+                areaData.area.forEach(item => {
+                    rows.push([
+                        item.area || '',
+                        item.sent_cnt || 0,
+                        item.react_cnt || 0,
+                        (item.react_rate || 0) * 100,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '거주 지역구분');
+            }
+
+            // 9. 관심앱
+            if (data.intrAppDataBizCm && data.intrAppDataBizCm.interest) {
+                const rows = [['대구분', '소구분', '앱이름', '사용자수', 'LIFT']];
+                data.intrAppDataBizCm.interest.forEach(item => {
+                    rows.push([
+                        item.cat1 || '',
+                        item.cat2 || '',
+                        item.cat3 || '',
+                        item.cnt || 0,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '관심앱');
+            }
+
+            // 10. 관심앱 카테고리
+            if (data.intrAppcatDataBizCm && data.intrAppcatDataBizCm.interest) {
+                const rows = [['대구분', '소구분', '사용자수', 'LIFT']];
+                data.intrAppcatDataBizCm.interest.forEach(item => {
+                    rows.push([
+                        item.cat1 || '',
+                        item.cat2 || '',
+                        item.cnt || 0,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '관심앱 카테고리');
+            }
+
+            // 11. 11번가 판매 (intr11stDataBizCm)
+            if (data.intr11stDataBizCm && data.intr11stDataBizCm.interest) {
+                const rows = [['대구분', '중구분', '소구분', '사용자수', 'LIFT']];
+                data.intr11stDataBizCm.interest.forEach(item => {
+                    rows.push([
+                        item.cat1 || '',
+                        item.cat2 || '',
+                        item.cat3 || '',
+                        item.cnt || 0,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '11번가 판매');
+            }
+
+            // 12. 통화업종
+            if (data.intrCallDataBizCm && data.intrCallDataBizCm.interest) {
+                const rows = [['대구분', '중구분', '소구분', '사용자수', 'LIFT']];
+                data.intrCallDataBizCm.interest.forEach(item => {
+                    rows.push([
+                        item.cat1 || '',
+                        item.cat2 || '',
+                        item.cat3 || '',
+                        item.cnt || 0,
+                        item.lift || 0
+                    ]);
+                });
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '통화업종');
+            }
+
+            // 13. 라이프 스타일
+            if (data.experienceDataBizCm) {
+                // 전체 응답율 계산 (summaryDataBizCm에서 가져오기)
+                const overallReactRate = data.summaryDataBizCm?.overview?.react_rate || 0;
+                
+                const rows = [['항목', '발송건수', '응답건수', '응답율(%)', 'LIFT']];
+                const items = [
+                    ['백화점', data.experienceDataBizCm.depart, data.experienceDataBizCm.depart_react],
+                    ['마트', data.experienceDataBizCm.mart, data.experienceDataBizCm.mart_react],
+                    ['골프', data.experienceDataBizCm.golf, data.experienceDataBizCm.golf_react],
+                    ['캠핑', data.experienceDataBizCm.camping, data.experienceDataBizCm.camping_react],
+                    ['등산', data.experienceDataBizCm.hiking, data.experienceDataBizCm.hiking_react],
+                    ['스키장', data.experienceDataBizCm.ski_resort, data.experienceDataBizCm.ski_resort_react],
+                    ['놀이공원', data.experienceDataBizCm.amusement_park, data.experienceDataBizCm.amusement_park_react],
+                    ['1인가구', data.experienceDataBizCm.is_live_alone, data.experienceDataBizCm.is_live_alone_react],
+                    ['부모', data.experienceDataBizCm.is_parent, data.experienceDataBizCm.is_parent_react]
+                ];
+                
+                items.forEach(item => {
+                    const sent = item[1] || 0;
+                    const react = item[2] || 0;
+                    const rate = sent > 0 ? (react / sent * 100) : 0;
+                    const lift = overallReactRate > 0 ? (rate / (overallReactRate * 100)) : 0;
+                    
+                    rows.push([
+                        item[0],
+                        sent,
+                        react,
+                        rate,
+                        lift
+                    ]);
+                });
+                
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), '라이프 스타일');
+            }
+
+            return wb;
+        }
+
+        function showPreview() {
+            if (!currentWorkbook) return;
+            
+            elements.sheetTabs.innerHTML = '';
+            elements.sheetContent.innerHTML = '';
+            
+            currentWorkbook.SheetNames.forEach((name, i) => {
+                const tab = document.createElement('button');
+                tab.className = `px-4 py-3 text-sm font-medium ${i === 0 ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-600 hover:text-gray-800'}`;
+                tab.textContent = name;
+                tab.onclick = () => {
+                    document.querySelectorAll('#sheetTabs button').forEach(b => {
+                        b.className = 'px-4 py-3 text-sm font-medium text-gray-600 hover:text-gray-800';
+                    });
+                    tab.className = 'px-4 py-3 text-sm font-medium border-b-2 border-blue-600 text-blue-600';
+                    displaySheet(i);
+                };
+                elements.sheetTabs.appendChild(tab);
+            });
+            
+            displaySheet(0);
+            elements.previewModal.classList.remove('hidden');
+        }
+
+        function displaySheet(index) {
+            const sheet = currentWorkbook.Sheets[currentWorkbook.SheetNames[index]];
+            const data = XLSX.utils.sheet_to_json(sheet, { header: 1 });
+            
+            let html = '<div class="overflow-auto"><table class="min-w-full border">';
+            data.forEach((row, i) => {
+                const isHeader = i === 0;
+                html += `<tr class="${isHeader ? 'bg-blue-50' : (i % 2 ? 'bg-gray-50' : 'bg-white')}">`;
+                row.forEach(cell => {
+                    const val = cell !== null && cell !== undefined ? String(cell) : '';
+                    html += `<${isHeader ? 'th' : 'td'} class="px-3 py-2 border text-xs ${isHeader ? 'font-bold' : ''}">${val}</${isHeader ? 'th' : 'td'}>`;
+                });
+                html += '</tr>';
+            });
+            html += '</table></div>';
+            elements.sheetContent.innerHTML = html;
+        }
+
+        function downloadExcel(wb, name) {
+            const timestamp = new Date().toISOString().slice(0,16).replace(/[-:T]/g, '').replace(/(\d{8})(\d{4})/, '$1_$2');
+            const wbout = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+            const blob = new Blob([wbout], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${name}_${timestamp}.xlsx`;
+            a.click();
+            URL.revokeObjectURL(url);
+        }
+
+        console.log('✅ Initialized');
+    </script>
+</body>
+</html>
